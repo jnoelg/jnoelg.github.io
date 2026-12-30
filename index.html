@@ -1,101 +1,297 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 
 <!-- based on: https://github.com/avoori/Domain-Parking-Page/tree/master -->
 
 <head>
-    <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>jnoelg.github.io</title>
-    <link href="https://fonts.googleapis.com/css?family=Montserrat:300,400" rel="stylesheet">
-    <style media="screen" type="text/css">
-        html {
+    <link href="https://fonts.googleapis.com/css?family=Montserrat:300,400&display=swap" rel="stylesheet">
+    <style>
+        html,
+        body {
             height: 100%;
+            margin: 0;
         }
 
         body {
+            overflow: hidden;
             color: #fff;
-            margin: 0;
+            /* Also the fallback when WebGL2 is unavailable */
+            background: linear-gradient(#0a1420, #12283a);
             font-family: 'Montserrat', sans-serif;
-            font-style: normal;
-            font-size: 14px;
-            line-height: 22px;
+        }
+
+        #water {
+            position: fixed;
+            inset: 0;
+            width: 100%;
             height: 100%;
-            background-color: #fff;
+        }
+
+        main {
+            position: fixed;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            pointer-events: none;
+            text-shadow: 0 1px 24px rgba(0, 0, 0, .55);
         }
 
         h1 {
-            margin-top: 20px;
-            font-size: 50px;
-            opacity: 1;
-        }
-
-        @media all and (max-width: 980px) {
-            h1 {
-                font-size: 35px;
-            }
-
-            .footer p {
-                font-size: 20px;
-            }
-        }
-
-        @media all and (max-width: 767px) {
-            h1 {
-                font-size: 28px;
-            }
-
-            .footer p {
-                font-size: 16px;
-            }
-        }
-
-        h2 {
-            font-style: normal;
-            font-size: 14px;
-            line-height: 22px;
             margin: 0;
-        }
-
-        .wrap {
-            height: auto;
-            min-height: 100%;
-            background-color: #3B4251;
-        }
-
-        .page-center {
-            position: absolute;
-            text-align: center;
-            width: 100%;
-            margin-left: -50%;
-            top: 42.5%;
-            left: 50%;
+            font-size: clamp(28px, 5vw, 50px);
+            font-weight: 400;
         }
 
         p {
-            margin: 0;
-        }
-
-        .footer {
             position: absolute;
-            text-align: center;
-            width: 100%;
             bottom: 5%;
-            font-size: 24px;
-            line-height: 1;
+            margin: 0;
+            font-size: clamp(16px, 2.4vw, 24px);
             font-weight: 300;
         }
     </style>
 </head>
 
 <body>
-    <div class="wrap">
-        <div class="page-center">
-            <h1>jnoelg.github.io</h1>
-        </div>
-        <div class="footer">
-            <p>hello there!</p>
-        </div>
-    </div>
+    <canvas id="water" aria-hidden="true"></canvas>
+    <main>
+        <h1>jnoelg.github.io</h1>
+        <p>hello there!</p>
+    </main>
+
+    <script id="vs" type="x-shader/x-vertex">#version 300 es
+        // One instance per triangle. Each vertex evaluates all three corners,
+        // which gives the exact face normal, hence true flat shading.
+        // Corner = (x, y, random phase), in units of mesh cells.
+        layout(location = 0) in vec3 a;
+        layout(location = 1) in vec3 b;
+        layout(location = 2) in vec3 c;
+        layout(location = 3) in float tint;
+
+        const int MAX = 12;
+        uniform vec4 ripples[MAX];  // x, y, age (s), strength
+        uniform vec2 view;          // viewport size, in cells
+        uniform float time, tilt, speed, wavelength, life;
+        uniform vec3 deep, base, glow;
+        flat out vec3 color;
+
+        float height(vec3 p) {
+            // Faint independent shimmer, so that still water isn't dead flat
+            float h = 0.035 * sin(p.z + time * 0.5);
+            for (int i = 0; i < MAX; i++) {
+                vec4 r = ripples[i];
+                if (r.w <= 0.0) continue;
+                float dist = distance(p.xy, r.xy);
+                float d = dist - speed * r.z;           // < 0 behind the front
+                float width = wavelength * (d > 0.0 ? 0.35 : 1.5);
+                float rings = exp(-d * d / (width * width)) * cos(6.2832 * d / wavelength);
+                float fade = smoothstep(0.0, 0.6, r.z) * (1.0 - smoothstep(life * 0.4, life, r.z));
+                h += r.w * rings * fade / sqrt(1.0 + dist * 0.12);
+            }
+            return h;
+        }
+
+        void main() {
+            vec3 A = vec3(a.xy, height(a)), B = vec3(b.xy, height(b)), C = vec3(c.xy, height(c));
+            vec3 n = normalize(cross(B - A, C - A));
+            n *= sign(n.z);
+
+            vec3 light = normalize(vec3(-0.45, -0.65, 0.6));
+            float lit = dot(n, light) - light.z;        // 0 on a level facet
+            float y = (A.y + B.y + C.y) / 3.0 * tilt / view.y;
+
+            color = mix(deep, base, 0.35 + 0.5 * y + 0.16 * (tint - 0.5));
+            color = mix(color, deep * 0.6, clamp(-lit * 1.5, 0.0, 0.85));
+            color = mix(color, glow, clamp(lit * 1.25, 0.0, 0.75));
+            // Light up crests from every side, so that rings read as full circles
+            float crest = (A.z + B.z + C.z) / 3.0;
+            color = mix(color, glow, 0.5 * smoothstep(0.08, 0.9, crest));
+
+            vec3 P = gl_VertexID == 0 ? A : gl_VertexID == 1 ? B : C;
+            vec2 s = vec2(P.x, P.y * tilt - P.z * sqrt(1.0 - tilt * tilt)) / view;
+            gl_Position = vec4(s.x * 2.0 - 1.0, 1.0 - s.y * 2.0, 0.0, 1.0);
+        }
+    </script>
+    <script id="fs" type="x-shader/x-fragment">#version 300 es
+        precision mediump float;
+        flat in vec3 color;
+        out vec4 o;
+        void main() { o = vec4(color, 1.0); }
+    </script>
+
+    <script>
+        (() => {
+            // --- Tweak here -------------------------------------------------
+            const SPEED = 4.2;          // ripple speed, cells/s
+            const WAVELENGTH = 7;       // distance between rings, cells
+            const LIFE = 24;            // ripple lifetime, s
+            const PAUSE = [4.5, 9.5];   // delay between drops, s
+            const FORCE = [0.15, 0.8];  // drop force, from faint to heavy
+            const OVERFLOW = 0.2;       // how far off-screen drops may land, 0.2 = 20%
+            const TILT = 0.62;          // 1 = seen from above, 0 = from the side
+            const PALETTES = [          // [deep, base, glow]
+                ['#07111f', '#153450', '#6fb3c8'],  // midnight blue
+                ['#06171a', '#11403f', '#79c7ae'],  // deep teal
+                ['#110d24', '#30285a', '#a58fd6'],  // indigo
+                ['#190d1d', '#46243f', '#dc8f91'],  // dusk plum
+                ['#0c1218', '#293a49', '#a9bbc4'],  // slate
+            ];
+            // ----------------------------------------------------------------
+            const MAX = 12;             // must match MAX in the vertex shader
+
+            const canvas = document.getElementById('water');
+            const gl = canvas.getContext('webgl2', { alpha: false, antialias: true });
+            if (!gl) { canvas.remove(); return; }
+
+            // New seed on every visit; add #1234 to the URL to replay one.
+            const wanted = location.hash.slice(1);
+            const seed = /^\d+$/.test(wanted) ? Number(wanted) >>> 0 : Math.random() * 2 ** 32 >>> 0;
+            console.info(`water seed: ${seed} (replay with #${seed})`);
+
+            // Integer hash -> [0, 1). Keyed by grid position, so resizing the
+            // window extends the mesh instead of reshuffling it.
+            const hash = (x, y, k) => {
+                let h = seed ^ Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(k, 2147483647);
+                h = Math.imul(h ^ h >>> 15, 2246822519);
+                h = Math.imul(h ^ h >>> 13, 3266489917);
+                return ((h ^ h >>> 16) >>> 0) / 2 ** 32;
+            };
+            let draws = 0;
+            const random = (min = 0, max = 1) => min + (max - min) * hash(draws++, 0, 99);
+
+            const program = gl.createProgram();
+            for (const [type, id] of [[gl.VERTEX_SHADER, 'vs'], [gl.FRAGMENT_SHADER, 'fs']]) {
+                const shader = gl.createShader(type);
+                gl.shaderSource(shader, document.getElementById(id).textContent);
+                gl.compileShader(shader);
+                gl.attachShader(program, shader);
+            }
+            gl.linkProgram(program);
+            if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+                console.error(gl.getProgramInfoLog(program));
+                canvas.remove();
+                return;
+            }
+            gl.useProgram(program);
+            const uniform = name => gl.getUniformLocation(program, name);
+
+            const palette = PALETTES[Math.floor(random(0, PALETTES.length))];
+            ['deep', 'base', 'glow'].forEach((name, i) => {
+                const n = parseInt(palette[i].slice(1), 16);
+                gl.uniform3f(uniform(name), (n >> 16) / 255, (n >> 8 & 255) / 255, (n & 255) / 255);
+            });
+            gl.uniform1f(uniform('tilt'), TILT);
+            gl.uniform1f(uniform('speed'), SPEED);
+            gl.uniform1f(uniform('wavelength'), WAVELENGTH);
+            gl.uniform1f(uniform('life'), LIFE);
+            const uTime = uniform('time'), uView = uniform('view'), uRipples = uniform('ripples');
+
+            gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+            [3, 3, 3, 1].forEach((size, i) => {
+                gl.enableVertexAttribArray(i);
+                gl.vertexAttribPointer(i, size, gl.FLOAT, false, 40, i * 12);
+                gl.vertexAttribDivisor(i, 1);
+            });
+
+            let cell, cols, rows, triangles;
+
+            function resize() {
+                const w = innerWidth, h = innerHeight, dpr = Math.min(devicePixelRatio || 1, 2);
+                canvas.width = Math.round(w * dpr);
+                canvas.height = Math.round(h * dpr);
+                gl.viewport(0, 0, canvas.width, canvas.height);
+
+                cell = Math.min(Math.max(w / 54, 17), 40);  // px
+                cols = w / cell;
+                rows = h / cell / TILT;
+                gl.uniform2f(uView, cols, h / cell);
+
+                // Jittered grid, with a margin so that edges never show
+                const point = (i, j) => [
+                    i + (j & 1) * 0.5 + (hash(i, j, 1) - 0.5) * 0.7,
+                    j + (hash(i, j, 2) - 0.5) * 0.7,
+                    hash(i, j, 3) * Math.PI * 2,
+                ];
+                const data = [];
+                for (let j = -3; j < rows + 4; j++) {
+                    for (let i = -3; i < cols + 3; i++) {
+                        const p = point(i, j), q = point(i + 1, j);
+                        const r = point(i, j + 1), s = point(i + 1, j + 1);
+                        const [t1, t2] = [hash(i, j, 4), hash(i, j, 5)];
+                        // Odd rows are shifted: flip the diagonal to match
+                        if (j & 1) data.push(...p, ...q, ...s, t1, ...p, ...s, ...r, t2);
+                        else data.push(...p, ...q, ...r, t1, ...q, ...s, ...r, t2);
+                    }
+                }
+                triangles = data.length / 10;
+                gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+            }
+
+            let ripples = [];
+            const drop = (x, y, strength, age = 0) => {
+                ripples.push({ x, y, strength, age });
+                if (ripples.length > MAX) ripples.shift();
+            };
+            const along = size => random(-OVERFLOW, 1 + OVERFLOW) * size;
+            const randomDrop = age => drop(along(cols), along(rows), random(...FORCE), age);
+
+            let time = 0, last = 0, nextDrop = 1, frame = 0;
+            const uniforms = new Float32Array(MAX * 4);
+
+            function draw() {
+                uniforms.fill(0);
+                ripples.forEach((r, i) => uniforms.set([r.x, r.y, r.age, r.strength], i * 4));
+                gl.uniform4fv(uRipples, uniforms);
+                gl.uniform1f(uTime, time);
+                gl.drawArraysInstanced(gl.TRIANGLES, 0, 3, triangles);
+            }
+
+            function tick(now) {
+                // Clamped, so that a tab left in the background just resumes
+                const dt = Math.min(Math.max(now - last, 0) / 1000, 0.05);
+                last = now;
+                time += dt;
+                ripples.forEach(r => r.age += dt);
+                ripples = ripples.filter(r => r.age < LIFE);
+                if (time > nextDrop) {
+                    randomDrop(0);
+                    nextDrop = time + random(...PAUSE);
+                }
+                draw();
+                frame = requestAnimationFrame(tick);
+            }
+
+            // Visitors who prefer reduced motion get a still picture
+            const still = matchMedia('(prefers-reduced-motion: reduce)');
+            function start() {
+                cancelAnimationFrame(frame);
+                if (still.matches) draw();
+                else frame = requestAnimationFrame(tick);
+            }
+
+            resize();
+            [6, 3.5, 1.5].forEach(randomDrop);  // already rippling on arrival
+            start();
+
+            still.addEventListener('change', start);
+            addEventListener('resize', () => { resize(); draw(); });
+            addEventListener('pointerdown', e => {
+                if (still.matches) return;
+                // Math.random, so that clicks don't alter the seeded sequence
+                const force = FORCE[0] + (FORCE[1] - FORCE[0]) * Math.random();
+                drop(e.clientX / cell, e.clientY / cell / TILT, force);
+            });
+            canvas.addEventListener('webglcontextlost', () => {
+                cancelAnimationFrame(frame);
+                canvas.remove();
+            });
+        })();
+    </script>
 </body>
 
 </html>
